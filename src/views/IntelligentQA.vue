@@ -6,17 +6,36 @@
         <p>基于AI的工厂智能问答助手，为您解答生产相关问题</p>
         <div class="qa-mode-selector">
           <a-radio-group v-model="qaMode" size="small">
-            <a-radio value="basic">基础问答</a-radio>
             <a-radio value="sailisi">赛力斯智能问答</a-radio>
+            <a-radio value="graph">Graph数据问答</a-radio>
+            <a-radio value="csv">CSV数据问答</a-radio>
           </a-radio-group>
           <a-button 
             v-if="qaMode === 'sailisi'" 
             type="text" 
             size="small"
             @click="checkSailisiHealth"
-            :loading="healthChecking"
+            :loading="sailisiHealthChecking"
           >
             <icon-check-circle /> 检查连接
+          </a-button>
+          <a-button 
+            v-if="qaMode === 'graph'" 
+            type="text" 
+            size="small"
+            @click="checkGraphHealth"
+            :loading="graphHealthChecking"
+          >
+            <icon-check-circle /> 检查连接
+          </a-button>
+          <a-button 
+            v-if="qaMode === 'csv'" 
+            type="text" 
+            size="small"
+            @click="checkCSVHealth"
+            :loading="csvHealthChecking"
+          >
+            <icon-check-circle /> 检查CSV连接
           </a-button>
         </div>
       </div>
@@ -111,8 +130,10 @@ import { qaAPI } from '@/utils/api'
 const messagesContainer = ref(null)
 const inputMessage = ref('')
 const loading = ref(false)
-const qaMode = ref('basic') // 问答模式：basic 或 sailisi
-const healthChecking = ref(false)
+const qaMode = ref('sailisi') // 问答模式：sailisi、graph 或 csv
+const sailisiHealthChecking = ref(false)
+const graphHealthChecking = ref(false)
+const csvHealthChecking = ref(false)
 
 const messages = ref([
   {
@@ -128,7 +149,9 @@ const quickQuestions = ref([
   { id: 2, text: 'ECU控制器的常见问题有哪些？' },
   { id: 3, text: '前门密封条的供应商有哪些？' },
   { id: 4, text: '零部件有哪些？' },
-  { id: 5, text: '供应商有哪些？' }
+  { id: 5, text: '供应商有哪些？' },
+  { id: 6, text: '我现在有一批ECU控制器在发运场发现短路问题，帮我分析一下具体的零部件是什么？' },
+  { id: 7, text: '请分析一下供应商质量问题的主要原因' }
 ])
 
 const stats = ref({
@@ -138,24 +161,34 @@ const stats = ref({
 })
 
 const sendMessage = async (message) => {
+  if (!message || !message.trim()) return;
+  
   console.log('📤 发送消息:', message);
+  
+  // 清空输入框
+  inputMessage.value = '';
   
   // 添加用户消息到聊天记录
   messages.value.push({
     id: Date.now(),
+    type: 'user',
     text: message,
-    isUser: true,
-    timestamp: new Date()
+    time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   });
 
   // 添加AI消息占位符
   const aiMessageId = Date.now() + 1;
   messages.value.push({
     id: aiMessageId,
+    type: 'assistant',
     text: 'AI正在思考中...',
-    isUser: false,
-    timestamp: new Date(),
+    time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
     isTyping: true
+  });
+
+  // 滚动到底部
+  nextTick(() => {
+    scrollToBottom();
   });
 
   try {
@@ -163,13 +196,17 @@ const sendMessage = async (message) => {
     
     let response;
     if (qaMode.value === 'sailisi') {
-      console.log('🤖 使用sailisi模式发送请求...');
+      console.log('🤖 使用赛力斯模式发送请求...');
       response = await qaAPI.sailisiChat(message);
-      console.log('📥 Sailisi原始响应:', response);
-    } else {
-      console.log('🤖 使用默认模式发送请求...');
-      response = await qaAPI.chat(message);
-      console.log('📥 默认模式原始响应:', response);
+      console.log('📥 赛力斯原始响应:', response);
+    } else if (qaMode.value === 'graph') {
+      console.log('🤖 使用Graph模式发送请求...');
+      response = await qaAPI.graphChat(message);
+      console.log('📥 Graph原始响应:', response);
+    } else if (qaMode.value === 'csv') {
+      console.log('🤖 使用CSV模式发送请求...');
+      response = await qaAPI.csvChat(message);
+      console.log('📥 CSV原始响应:', response);
     }
 
     console.log('🔍 响应类型检查:', typeof response);
@@ -178,31 +215,49 @@ const sendMessage = async (message) => {
     // 提取回答内容
     let fullResponse;
     if (qaMode.value === 'sailisi') {
-      // 处理sailisi响应格式
+      // 处理赛力斯响应格式（流式响应）
       if (response && response.answer) {
         fullResponse = response.answer;
-        console.log('✅ 从sailisi响应中提取到answer:', fullResponse);
+        console.log('✅ 从赛力斯响应中提取到answer:', fullResponse);
       } else if (response && response.response) {
         fullResponse = response.response;
-        console.log('✅ 从sailisi响应中提取到response:', fullResponse);
+        console.log('✅ 从赛力斯响应中提取到response:', fullResponse);
       } else if (typeof response === 'string') {
         fullResponse = response;
-        console.log('✅ Sailisi响应是字符串:', fullResponse);
+        console.log('✅ 赛力斯响应是字符串:', fullResponse);
       } else {
         fullResponse = JSON.stringify(response);
-        console.log('⚠️ Sailisi响应格式未知，转换为字符串:', fullResponse);
+        console.log('⚠️ 赛力斯响应格式未知，转换为字符串:', fullResponse);
       }
-    } else {
-      // 处理默认响应格式
-      if (response && response.message) {
-        fullResponse = response.message;
-        console.log('✅ 从默认响应中提取到message:', fullResponse);
+    } else if (qaMode.value === 'graph') {
+      // 处理Graph响应格式
+      if (response && response.text) {
+        fullResponse = response.text;
+        console.log('✅ 从Graph响应中提取到text:', fullResponse);
+      } else if (response && response.answer) {
+        fullResponse = response.answer;
+        console.log('✅ 从Graph响应中提取到answer:', fullResponse);
       } else if (typeof response === 'string') {
         fullResponse = response;
-        console.log('✅ 默认响应是字符串:', fullResponse);
+        console.log('✅ Graph响应是字符串:', fullResponse);
       } else {
         fullResponse = JSON.stringify(response);
-        console.log('⚠️ 默认响应格式未知，转换为字符串:', fullResponse);
+        console.log('⚠️ Graph响应格式未知，转换为字符串:', fullResponse);
+      }
+    } else if (qaMode.value === 'csv') {
+      // 处理CSV响应格式
+      if (response && response.text) {
+        fullResponse = response.text;
+        console.log('✅ 从CSV响应中提取到text:', fullResponse);
+      } else if (response && response.answer) {
+        fullResponse = response.answer;
+        console.log('✅ 从CSV响应中提取到answer:', fullResponse);
+      } else if (typeof response === 'string') {
+        fullResponse = response;
+        console.log('✅ CSV响应是字符串:', fullResponse);
+      } else {
+        fullResponse = JSON.stringify(response);
+        console.log('⚠️ CSV响应格式未知，转换为字符串:', fullResponse);
       }
     }
 
@@ -226,6 +281,10 @@ const sendMessage = async (message) => {
           messages.value = [...messages.value];
         } else {
           clearInterval(typeInterval);
+          // 完成后滚动到底部
+          nextTick(() => {
+            scrollToBottom();
+          });
         }
       }, 30);
     }
@@ -259,7 +318,6 @@ const sendMessage = async (message) => {
 };
 
 const askQuickQuestion = (question) => {
-  inputMessage.value = question
   sendMessage(question)
 }
 
@@ -271,7 +329,7 @@ const scrollToBottom = () => {
 
 // 检查赛力斯API健康状态
 const checkSailisiHealth = async () => {
-  healthChecking.value = true
+  sailisiHealthChecking.value = true
   try {
     const result = await qaAPI.sailisiHealth()
     if (result.status === 'healthy') {
@@ -280,19 +338,43 @@ const checkSailisiHealth = async () => {
       Message.error(`赛力斯API连接失败: ${result.error}`)
     }
   } catch (error) {
-    Message.error('健康检查失败: ' + error.message)
+    Message.error('赛力斯健康检查失败: ' + error.message)
   } finally {
-    healthChecking.value = false
+    sailisiHealthChecking.value = false
   }
 }
 
-// 刷新赛力斯对话历史
-const refreshSailisiHistory = async () => {
+// 检查Graph问答API健康状态
+const checkGraphHealth = async () => {
+  graphHealthChecking.value = true
   try {
-    await qaAPI.sailisiRefresh()
-    Message.success('对话历史已刷新')
+    const result = await qaAPI.graphHealth()
+    if (result.status === 'healthy') {
+      Message.success('Graph问答API连接正常')
+    } else {
+      Message.error(`Graph问答API连接失败: ${result.error}`)
+    }
   } catch (error) {
-    Message.error('刷新历史失败: ' + error.message)
+    Message.error('Graph健康检查失败: ' + error.message)
+  } finally {
+    graphHealthChecking.value = false
+  }
+}
+
+// 检查CSV问答服务健康状态
+const checkCSVHealth = async () => {
+  csvHealthChecking.value = true
+  try {
+    const result = await qaAPI.csvHealth()
+    if (result.status === 'healthy') {
+      Message.success('CSV问答服务连接正常')
+    } else {
+      Message.error(`CSV问答服务连接失败: ${result.message || result.error}`)
+    }
+  } catch (error) {
+    Message.error('CSV健康检查失败: ' + error.message)
+  } finally {
+    csvHealthChecking.value = false
   }
 }
 
@@ -427,6 +509,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   max-width: 70%;
+  position: relative;
+  z-index: 1;
 }
 
 .message.user .message-content {
@@ -448,6 +532,8 @@ onMounted(() => {
   max-width: fit-content;
   min-width: 60px;
   width: auto;
+  position: relative;
+  z-index: 2;
 }
 
 .message.user .message-text {
@@ -490,7 +576,7 @@ onMounted(() => {
 }
 
 .chat-input .arco-input-group {
-  width: 90%;
+  width: 100%;
   display: flex;
   gap: 8px;
 }

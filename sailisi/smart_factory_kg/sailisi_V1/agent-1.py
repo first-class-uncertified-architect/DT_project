@@ -73,12 +73,12 @@ class KGQA:
 
     def extract_entities(self, question):
         prompt = f"""
-你是实体识别助手，请从下面的问题中提取出与汽车质量知识图谱相关的关键实体（如零部件名称、故障现象等）。
+            你是实体识别助手，请从下面的问题中提取出与汽车质量知识图谱相关的关键实体（如零部件名称、故障现象等）。
 
-问题：{question}
+            问题：{question}
 
-返回格式：["实体1", "实体2", ...]，不带注释、不带其他内容。
-"""
+            返回格式：["实体1", "实体2", ...]，不带注释、不带其他内容。
+            """
         response = llm.invoke(prompt)
         try:
             entities = json.loads(response.content.strip())
@@ -88,11 +88,11 @@ class KGQA:
 
     def generate_cypher(self, question, entities=None):
         schema_info = f"""
-数据库Schema:
-节点标签: {', '.join(self.labels)}
-关系类型: {', '.join(self.relationships)}
-属性名: {', '.join(self.properties)}
-"""
+                    数据库Schema:
+                    节点标签: {', '.join(self.labels)}
+                    关系类型: {', '.join(self.relationships)}
+                    属性名: {', '.join(self.properties)}
+                    """
         entity_filter = f"\n实体相关关键词: {', '.join(entities)}" if entities else ""
 
         # prompt = f"""
@@ -115,19 +115,19 @@ class KGQA:
         # 问题: "{question}"
         # """
         prompt = f"""
-你是一个Neo4j知识图谱专家。请根据下面的数据库Schema和实体关键词，将用户的问题转换为Cypher查询语句。
+                你是一个Neo4j知识图谱专家。请根据下面的数据库Schema和实体关键词，将用户的问题转换为Cypher查询语句。
 
-{schema_info}
-{entity_filter}
+                {schema_info}
+                {entity_filter}
 
-要求：
-- 所有节点属性使用中文字段名（如 名称、描述），不要使用英文字段如 name、type；
-- 当问题包含“包含”“关键词”“模糊”等意思时，请使用 CONTAINS 模糊查询；
-- 推荐查询结构如：MATCH (n:零部件) WHERE n.名称 CONTAINS '关键词'
-- 仅输出Cypher查询语句，不要输出任何说明文字。
+                要求：
+                - 所有节点属性使用中文字段名（如 名称、描述），不要使用英文字段如 name、type；
+                - 当问题包含“包含”“关键词”“模糊”等意思时，请使用 CONTAINS 模糊查询；
+                - 推荐查询结构如：MATCH (n:零部件) WHERE n.名称 CONTAINS '关键词'
+                - 仅输出Cypher查询语句，不要输出任何说明文字。
 
-问题: "{question}"
-"""
+                问题: "{question}"
+                """
         try:
             response = llm.invoke(prompt)
             cypher_query = response.content.strip()
@@ -152,20 +152,20 @@ class KGQA:
     def generate_answer(self, question, records):
         result_text = json.dumps(records, ensure_ascii=False)
         prompt = f"""
-你是一个汽车知识图谱问答助手，请根据以下问题和查询结果生成自然语言回答。
-注意！！你的回答只能从给你的数据中提取，不能超出数据范围。
+            你是一个汽车知识图谱问答助手，请根据以下问题和查询结果生成自然语言回答。
+            注意！！你的回答只能从给你的数据中提取，不能超出数据范围。
 
-问题：{question}
-查询结果：{result_text}
+            问题：{question}
+            查询结果：{result_text}
 
-回答要求：
-- 回答必须是**一句完整的陈述句**；
-- 回答中必须有主语；
-- 请使用自然语言连贯表达查询结果，不使用项目符号、不列举、不使用列表；
-- 回答应简洁、清晰，用中文描述，不带代码、不带说明文字、不带引号。
+            回答要求：
+            - 回答必须是**一句完整的陈述句**；
+            - 回答中必须有主语；
+            - 请使用自然语言连贯表达查询结果，不使用项目符号、不列举、不使用列表；
+            - 回答应简洁、清晰，用中文描述，不带代码、不带说明文字、不带引号。
 
-仅输出一句自然语言回答，不需要其他任何说明。
-"""
+            仅输出一句自然语言回答，不需要其他任何说明。
+            """
         response = llm.invoke(prompt)
         return response.content.strip()
 

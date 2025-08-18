@@ -14,7 +14,6 @@ CORS(app)
 
 history = []
 
-
 directory_path = "切片"  #替换成你的路径
 
 # 读取文件夹中的所有文件，并构建docs文档
