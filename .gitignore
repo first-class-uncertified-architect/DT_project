@@ -44,3 +44,7 @@ pids
 
 # 可选的npm缓存目录
 .npm
+
+# 大文件
+public/model.fbx
+public/安全行为监测.avi
