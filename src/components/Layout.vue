@@ -68,13 +68,13 @@
               <span class="logo-text">IDT Platform</span>
             </div>
           </div>
-          <a-menu
-            :selected-keys="[activeMenu]"
-            :default-open-keys="['1']"
-            mode="vertical"
-            class="nav-menu"
-            @menu-item-click="handleMenuClick"
-          >
+                  <a-menu
+          :selected-keys="[activeMenu]"
+          :default-open-keys="['baosteel']"
+          mode="vertical"
+          class="nav-menu"
+          @menu-item-click="handleMenuClick"
+        >
             <a-menu-item key="home">
               <template #icon><icon-home /></template>
               首页
@@ -96,6 +96,17 @@
               <template #icon><icon-sound /></template>
               音频监控
             </a-menu-item>
+            <a-sub-menu key="baosteel">
+              <template #icon><icon-trophy /></template>
+              <template #title>宝钢项目</template>
+              <a-menu-item key="baosteel-manyou">漫游展示</a-menu-item>
+              <a-menu-item key="baosteel-ai-fire">AI火情监测</a-menu-item>
+              <a-menu-item key="baosteel-safety">安全行为监测</a-menu-item>
+              <a-menu-item key="baosteel-digital">数字化集成平台</a-menu-item>
+              <a-menu-item key="baosteel-oil">无人油库监控</a-menu-item>
+              <a-menu-item key="baosteel-steel">钢坯智能追踪</a-menu-item>
+              <a-menu-item key="baosteel-splice">视频拼接</a-menu-item>
+            </a-sub-menu>
           </a-menu>
           <div class="nav-footer">
             <div class="nav-info">
@@ -161,17 +172,45 @@ const toggleAudio = async () => {
 
 const handleMenuClick = (key) => {
   activeMenu.value = key
+  
   if (key === 'home') {
     router.push('/')
+  } else if (key.startsWith('baosteel-')) {
+    // 处理宝钢项目的子菜单
+    const videoMap = {
+      'baosteel-manyou': 'manyou',
+      'baosteel-ai-fire': 'ai-fire',
+      'baosteel-safety': 'safety-monitor',
+      'baosteel-digital': 'digital-platform',
+      'baosteel-oil': 'oil-depot',
+      'baosteel-steel': 'steel-tracking',
+      'baosteel-splice': 'video-splice'
+    }
+    const videoId = videoMap[key]
+    if (videoId) {
+      router.push(`/baosteel?video=${videoId}`)
+    }
   } else {
     router.push(`/${key}`)
   }
 }
 
 // 监听路由变化，更新选中的菜单项
-watch(() => route.path, (newPath) => {
+watch(() => [route.path, route.query], ([newPath, newQuery]) => {
   if (newPath === '/') {
     activeMenu.value = 'home'
+  } else if (newPath === '/baosteel' && newQuery.video) {
+    // 根据视频参数设置对应的子菜单项为选中状态
+    const videoToMenuKey = {
+      'manyou': 'baosteel-manyou',
+      'ai-fire': 'baosteel-ai-fire',
+      'safety-monitor': 'baosteel-safety',
+      'digital-platform': 'baosteel-digital',
+      'oil-depot': 'baosteel-oil',
+      'steel-tracking': 'baosteel-steel',
+      'video-splice': 'baosteel-splice'
+    }
+    activeMenu.value = videoToMenuKey[newQuery.video] || 'baosteel-manyou'
   } else {
     const path = newPath.substring(1) // 去掉开头的 '/'
     activeMenu.value = path

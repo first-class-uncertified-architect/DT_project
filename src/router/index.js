@@ -31,6 +31,11 @@ const routes = [
         path: '/audio',
         name: 'AudioMonitor',
         component: () => import('@/views/AudioMonitor.vue')
+      },
+      {
+        path: '/baosteel',
+        name: 'BaosteelProject',
+        component: () => import('@/views/BaosteelProject.vue')
       }
     ]
   }

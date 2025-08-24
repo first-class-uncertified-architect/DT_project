@@ -4,42 +4,140 @@
     <div class="threejs-overlay">
       <div class="loading" v-if="loading">
         <a-spin size="large" />
-        <div class="loading-text">加载3D场景中...</div>
+        <div class="loading-text">{{ loadingText }}</div>
+        <div class="loading-progress" v-if="loadingProgress > 0">
+          <a-progress 
+            :percent="loadingProgress" 
+            size="small" 
+            :show-text="false"
+            stroke-color="linear-gradient(90deg, #4facfe 0%, #00f2fe 100%)"
+          />
+          <div class="progress-text">{{ Math.round(loadingProgress) }}%</div>
+        </div>
+      </div>
+      
+      <!-- 模型控制面板 -->
+      <div class="model-controls" v-if="!loading && model">
+        <a-button-group size="small">
+          <a-button @click="resetCamera" type="outline">
+            <template #icon><icon-refresh /></template>
+            重置视角
+          </a-button>
+          <a-button @click="toggleWireframe" type="outline">
+            <template #icon><icon-eye /></template>
+            {{ showWireframe ? '实体' : '线框' }}
+          </a-button>
+          <a-button @click="toggleAnimation" type="outline" v-if="animations.length > 0">
+            <template #icon><icon-play-arrow v-if="!isAnimating" /><icon-pause v-else /></template>
+            {{ isAnimating ? '暂停' : '播放' }}
+          </a-button>
+          <a-button @click="togglePerformanceMonitor" type="outline">
+            <template #icon><icon-computer /></template>
+            性能
+          </a-button>
+        </a-button-group>
+      </div>
+      
+      <!-- 缓存状态指示器 -->
+      <div class="cache-info" v-if="!loading">
+        <a-tooltip content="模型缓存状态">
+          <div class="cache-indicator" :class="{ 'cached': isModelCached }">
+            <icon-database />
+          </div>
+        </a-tooltip>
       </div>
     </div>
+    
+    <!-- 性能监控组件 -->
+    <ModelPerformanceMonitor 
+      ref="performanceMonitor"
+      :visible="showPerformanceMonitor"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
+import modelCache from '../utils/modelCache'
+import { useGlobalModelPreloader } from '../composables/useModelPreloader'
+import ModelPerformanceMonitor from './ModelPerformanceMonitor.vue'
 
+// 响应式状态
 const container = ref(null)
 const loading = ref(true)
+const loadingText = ref('初始化3D场景...')
+const loadingProgress = ref(0)
+const model = ref(null)
+const isModelCached = ref(false)
+const showWireframe = ref(false)
+const isAnimating = ref(false)
+const animations = ref([])
+const showPerformanceMonitor = ref(false)
 
+// ThreeJS 对象
 let scene, camera, renderer, controls, clock
 let animationId = null
+let animationMixer = null
+let currentAnimationAction = null
 
-const initThreeJS = () => {
+// 组件引用
+const performanceMonitor = ref(null)
+
+// 模型路径
+const MODEL_PATH = '/model.fbx'
+
+// 使用全局预加载器
+const preloader = useGlobalModelPreloader()
+
+// 计算属性
+const cacheInfo = computed(() => modelCache.getCacheInfo())
+
+// 监听预加载状态
+watch(() => preloader.preloadState.isPreloading, (isPreloading) => {
+  if (isPreloading && loading.value) {
+    loadingText.value = '模型预加载中...'
+  }
+})
+
+watch(() => preloader.preloadState.preloadProgress, (progress) => {
+  if (preloader.preloadState.isPreloading && loading.value) {
+    loadingProgress.value = progress
+    loadingText.value = `模型预加载中... ${Math.round(progress)}%`
+  }
+})
+
+const initThreeJS = async () => {
+  loadingText.value = '初始化3D场景...'
+  
   // 创建场景
   scene = new THREE.Scene()
   scene.background = new THREE.Color(0x0c1426)
+  scene.fog = new THREE.Fog(0x0c1426, 100, 1000) // 添加雾效
   
   // 创建相机
   camera = new THREE.PerspectiveCamera(
     75,
     container.value.clientWidth / container.value.clientHeight,
     0.1,
-    1000
+    2000
   )
-  camera.position.set(5, 5, 5)
+  camera.position.set(50, 50, 50) // 调整默认相机位置以适应模型
   
   // 创建渲染器
-  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  renderer = new THREE.WebGLRenderer({ 
+    antialias: true, 
+    alpha: true,
+    powerPreference: "high-performance"
+  })
   renderer.setSize(container.value.clientWidth, container.value.clientHeight)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.2
   container.value.appendChild(renderer.domElement)
   
   // 添加轨道控制器
@@ -47,28 +145,14 @@ const initThreeJS = () => {
   controls.enableDamping = true
   controls.dampingFactor = 0.05
   controls.screenSpacePanning = false
-  controls.minDistance = 2
-  controls.maxDistance = 20
-  controls.maxPolarAngle = Math.PI / 2
+  controls.minDistance = 10
+  controls.maxDistance = 500
+  controls.maxPolarAngle = Math.PI * 0.9
+  controls.autoRotate = false
+  controls.autoRotateSpeed = 0.5
   
   // 添加光源
-  const ambientLight = new THREE.AmbientLight(0x404040, 0.6)
-  scene.add(ambientLight)
-  
-  const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8)
-  directionalLight.position.set(10, 10, 5)
-  directionalLight.castShadow = true
-  directionalLight.shadow.mapSize.width = 2048
-  directionalLight.shadow.mapSize.height = 2048
-  scene.add(directionalLight)
-  
-  // 添加点光源
-  const pointLight = new THREE.PointLight(0x1890ff, 1, 100)
-  pointLight.position.set(0, 10, 0)
-  scene.add(pointLight)
-  
-  // 创建中间的box
-  createCenterBox()
+  setupLighting()
   
   // 创建地面
   createGround()
@@ -76,25 +160,141 @@ const initThreeJS = () => {
   // 时钟
   clock = new THREE.Clock()
   
+  // 加载FBX模型
+  await loadFBXModel()
+  
   // 开始动画
   animate()
   
   // 窗口大小调整
   window.addEventListener('resize', onWindowResize)
-  
-  loading.value = false
 }
 
-const createCenterBox = () => {
-  // 创建一个简单的box
-  const boxGeometry = new THREE.BoxGeometry(2, 2, 2)
+// 设置光照
+const setupLighting = () => {
+  // 环境光
+  const ambientLight = new THREE.AmbientLight(0x404040, 0.4)
+  scene.add(ambientLight)
+  
+  // 主方向光
+  const mainLight = new THREE.DirectionalLight(0xffffff, 1.0)
+  mainLight.position.set(100, 100, 50)
+  mainLight.castShadow = true
+  mainLight.shadow.mapSize.width = 4096
+  mainLight.shadow.mapSize.height = 4096
+  mainLight.shadow.camera.near = 0.1
+  mainLight.shadow.camera.far = 500
+  mainLight.shadow.camera.left = -100
+  mainLight.shadow.camera.right = 100
+  mainLight.shadow.camera.top = 100
+  mainLight.shadow.camera.bottom = -100
+  scene.add(mainLight)
+  
+  // 补光
+  const fillLight = new THREE.DirectionalLight(0x4facfe, 0.3)
+  fillLight.position.set(-50, 50, -50)
+  scene.add(fillLight)
+  
+  // 半球光
+  const hemisphereLight = new THREE.HemisphereLight(0x87ceeb, 0x2f4f4f, 0.2)
+  scene.add(hemisphereLight)
+}
+
+// 加载FBX模型
+const loadFBXModel = async () => {
+  try {
+    // 检查模型是否已预加载
+    const isPreloaded = preloader.isModelPreloaded(MODEL_PATH)
+    const cacheInfo = modelCache.getCacheInfo()
+    isModelCached.value = cacheInfo.cachedModels > 0 || isPreloaded
+    
+    if (isPreloaded) {
+      loadingText.value = '从缓存加载模型...'
+    } else {
+      loadingText.value = '正在加载3D模型...'
+      loadingProgress.value = 0
+    }
+    
+    const fbxModel = await modelCache.loadModel(MODEL_PATH, {
+      enableLOD: true,
+      enableOptimization: true,
+      enableCaching: true,
+      onProgress: (percentage, progress) => {
+        if (!isPreloaded) {
+          loadingProgress.value = percentage
+          loadingText.value = `加载模型中... ${Math.round(percentage)}%`
+        }
+      }
+    })
+    
+    // 设置模型
+    model.value = fbxModel
+    
+    // 调整模型大小和位置
+    const box = new THREE.Box3().setFromObject(fbxModel)
+    const center = box.getCenter(new THREE.Vector3())
+    const size = box.getSize(new THREE.Vector3())
+    
+    // 将模型居中
+    fbxModel.position.sub(center)
+    
+    // 根据模型大小调整缩放
+    const maxDimension = Math.max(size.x, size.y, size.z)
+    const scale = 20 / maxDimension // 适配到场景大小
+    fbxModel.scale.setScalar(scale)
+    
+    // 检查动画
+    if (fbxModel.animations && fbxModel.animations.length > 0) {
+      animations.value = fbxModel.animations
+      animationMixer = new THREE.AnimationMixer(fbxModel)
+      
+      // 播放第一个动画
+      if (animations.value.length > 0) {
+        currentAnimationAction = animationMixer.clipAction(animations.value[0])
+        currentAnimationAction.play()
+        isAnimating.value = true
+      }
+    }
+    
+    scene.add(fbxModel)
+    
+    // 更新相机位置
+    const boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    const distance = boundingSphere.radius * 3
+    camera.position.setLength(distance)
+    controls.target.copy(boundingSphere.center)
+    controls.update()
+    
+    loadingText.value = '模型加载完成'
+    setTimeout(() => {
+      loading.value = false
+    }, 500)
+    
+    console.log('FBX模型加载成功', fbxModel)
+    
+  } catch (error) {
+    console.error('FBX模型加载失败:', error)
+    loadingText.value = '模型加载失败，使用默认场景'
+    
+    // 回退到默认的box
+    createFallbackScene()
+    
+    setTimeout(() => {
+  loading.value = false
+    }, 1000)
+  }
+}
+
+// 创建回退场景（当模型加载失败时）
+const createFallbackScene = () => {
+  const boxGeometry = new THREE.BoxGeometry(10, 10, 10)
   const boxMaterial = new THREE.MeshPhongMaterial({ 
     color: 0x4facfe,
     transparent: true,
     opacity: 0.8
   })
   const box = new THREE.Mesh(boxGeometry, boxMaterial)
-  box.position.set(0, 1, 0)
+  box.position.set(0, 5, 0)
   box.castShadow = true
   box.receiveShadow = true
   scene.add(box)
@@ -103,12 +303,12 @@ const createCenterBox = () => {
   const edges = new THREE.EdgesGeometry(boxGeometry)
   const lineMaterial = new THREE.LineBasicMaterial({ color: 0x00f2fe })
   const wireframe = new THREE.LineSegments(edges, lineMaterial)
-  wireframe.position.set(0, 1, 0)
+  wireframe.position.set(0, 5, 0)
   scene.add(wireframe)
 }
 
 const createGround = () => {
-  const groundGeometry = new THREE.PlaneGeometry(20, 20)
+  const groundGeometry = new THREE.PlaneGeometry(200, 200)
   const groundMaterial = new THREE.MeshPhongMaterial({ 
     color: 0x2c3e50,
     transparent: true,
@@ -120,13 +320,77 @@ const createGround = () => {
   scene.add(ground)
   
   // 添加网格
-  const gridHelper = new THREE.GridHelper(20, 20, 0x444444, 0x222222)
+  const gridHelper = new THREE.GridHelper(200, 50, 0x444444, 0x222222)
   gridHelper.position.y = 0.01
   scene.add(gridHelper)
 }
 
+// 控制方法
+const resetCamera = () => {
+  if (model.value) {
+    const box = new THREE.Box3().setFromObject(model.value)
+    const boundingSphere = box.getBoundingSphere(new THREE.Sphere())
+    const distance = boundingSphere.radius * 3
+    
+    camera.position.set(distance, distance * 0.8, distance)
+    camera.lookAt(boundingSphere.center)
+    controls.target.copy(boundingSphere.center)
+    controls.update()
+  } else {
+    camera.position.set(50, 50, 50)
+    camera.lookAt(0, 0, 0)
+    controls.target.set(0, 0, 0)
+    controls.update()
+  }
+}
+
+const toggleWireframe = () => {
+  showWireframe.value = !showWireframe.value
+  
+  if (model.value) {
+    model.value.traverse((child) => {
+      if (child.isMesh && child.material) {
+        const materials = Array.isArray(child.material) ? child.material : [child.material]
+        materials.forEach(material => {
+          material.wireframe = showWireframe.value
+        })
+      }
+    })
+  }
+}
+
+const toggleAnimation = () => {
+  if (!animationMixer || !currentAnimationAction) return
+  
+  if (isAnimating.value) {
+    currentAnimationAction.paused = true
+    isAnimating.value = false
+  } else {
+    currentAnimationAction.paused = false
+    isAnimating.value = true
+  }
+}
+
+const togglePerformanceMonitor = () => {
+  showPerformanceMonitor.value = !showPerformanceMonitor.value
+  if (performanceMonitor.value) {
+    if (showPerformanceMonitor.value) {
+      performanceMonitor.value.show()
+    } else {
+      performanceMonitor.value.hide()
+    }
+  }
+}
+
 const animate = () => {
   animationId = requestAnimationFrame(animate)
+  
+  const delta = clock.getDelta()
+  
+  // 更新动画混合器
+  if (animationMixer) {
+    animationMixer.update(delta)
+  }
   
   // 更新控制器
   controls.update()
@@ -143,21 +407,53 @@ const onWindowResize = () => {
   }
 }
 
-onMounted(() => {
-  initThreeJS()
+onMounted(async () => {
+  await initThreeJS()
 })
 
 onUnmounted(() => {
+  // 清理动画
   if (animationId) {
     cancelAnimationFrame(animationId)
   }
+  
+  // 清理动画混合器
+  if (animationMixer) {
+    animationMixer.stopAllAction()
+    animationMixer.uncacheRoot(animationMixer.getRoot())
+  }
+  
+  // 清理场景
+  if (scene) {
+    scene.traverse((child) => {
+      if (child.isMesh) {
+        if (child.geometry) {
+          child.geometry.dispose()
+        }
+        if (child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material]
+          materials.forEach(material => material.dispose())
+        }
+      }
+    })
+    scene.clear()
+  }
+  
+  // 清理渲染器
   if (renderer) {
     renderer.dispose()
+    renderer.forceContextLoss()
   }
+  
+  // 清理控制器
   if (controls) {
     controls.dispose()
   }
+  
+  // 移除事件监听器
   window.removeEventListener('resize', onWindowResize)
+  
+  console.log('ThreeJS 组件已清理')
 })
 </script>
 
@@ -192,14 +488,116 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  background: rgba(0, 0, 0, 0.7);
-  padding: 24px;
-  border-radius: 8px;
-  backdrop-filter: blur(10px);
+  background: rgba(0, 0, 0, 0.8);
+  padding: 32px;
+  border-radius: 12px;
+  backdrop-filter: blur(15px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  min-width: 300px;
 }
 
 .loading-text {
-  color: #ffffff;
+  color: #e8f4fd;
   font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.loading-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progress-text {
+  color: #b8c5d1;
+  font-size: 12px;
+  text-align: center;
+}
+
+.model-controls {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  pointer-events: auto;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  border-radius: 8px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cache-info {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+  pointer-events: auto;
+}
+
+.cache-indicator {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b8c5d1;
+  transition: all 0.3s ease;
+  cursor: pointer;
+}
+
+.cache-indicator:hover {
+  background: rgba(0, 0, 0, 0.8);
+  transform: scale(1.1);
+}
+
+.cache-indicator.cached {
+  color: #4facfe;
+  border-color: #4facfe;
+  box-shadow: 0 0 10px rgba(79, 172, 254, 0.3);
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  .model-controls {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    display: flex;
+    justify-content: center;
+  }
+  
+  .cache-info {
+    bottom: 10px;
+    right: 10px;
+  }
+  
+  .loading {
+    padding: 24px;
+    min-width: 280px;
+    margin: 20px;
+  }
+}
+
+/* 动画效果 */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.model-controls,
+.cache-info {
+  animation: fadeIn 0.5s ease-out;
 }
 </style>
