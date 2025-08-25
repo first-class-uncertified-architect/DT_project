@@ -1,204 +1,30 @@
 import * as THREE from 'three'
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader'
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 /**
- * 3D模型缓存管理器
- * 负责模型的加载、缓存、优化和内存管理
+ * 模型缓存管理器
+ * 支持GLB/GLTF格式模型的加载、缓存和优化
  */
-class ModelCacheManager {
+class ModelCache {
   constructor() {
-    this.cache = new Map() // 模型缓存
-    this.loadingPromises = new Map() // 正在加载的Promise缓存
-    this.loaders = this.initLoaders()
-    this.maxCacheSize = 100 * 1024 * 1024 // 最大缓存大小 100MB
-    this.currentCacheSize = 0
-  }
-
-  /**
-   * 初始化加载器
-   */
-  initLoaders() {
-    // FBX加载器
-    const fbxLoader = new FBXLoader()
-    
-    // DRACO压缩加载器（用于优化）
-    const dracoLoader = new DRACOLoader()
-    dracoLoader.setDecoderPath('/draco/')
-    
-    return {
-      fbx: fbxLoader,
-      draco: dracoLoader
+    this.cache = new Map()
+    this.loader = new GLTFLoader()
+    this.loadingPromises = new Map()
+    this.stats = {
+      totalLoaded: 0,
+      totalCached: 0,
+      cacheHits: 0,
+      cacheMisses: 0
     }
-  }
-
-  /**
-   * 计算模型大小（估算）
-   */
-  estimateModelSize(model) {
-    let size = 0
-    model.traverse((child) => {
-      if (child.isMesh) {
-        const geometry = child.geometry
-        const material = child.material
-        
-        // 几何体大小估算
-        if (geometry.attributes.position) {
-          size += geometry.attributes.position.array.length * 4 // float32
-        }
-        if (geometry.attributes.normal) {
-          size += geometry.attributes.normal.array.length * 4
-        }
-        if (geometry.attributes.uv) {
-          size += geometry.attributes.uv.array.length * 4
-        }
-        if (geometry.index) {
-          size += geometry.index.array.length * 4
-        }
-        
-        // 材质贴图大小估算
-        if (material && material.map && material.map.image) {
-          const img = material.map.image
-          size += img.width * img.height * 4 // RGBA
-        }
-      }
-    })
-    return size
-  }
-
-  /**
-   * 优化模型
-   */
-  optimizeModel(model) {
-    const optimizedModel = model.clone()
-    
-    optimizedModel.traverse((child) => {
-      if (child.isMesh) {
-        // 启用阴影
-        child.castShadow = true
-        child.receiveShadow = true
-        
-        // 优化材质
-        if (child.material) {
-          // 如果是数组材质，处理每个材质
-          const materials = Array.isArray(child.material) ? child.material : [child.material]
-          
-          materials.forEach(material => {
-            // 启用视锥体剔除
-            material.side = THREE.FrontSide
-            
-            // 如果有透明度，优化渲染顺序
-            if (material.transparent || material.opacity < 1) {
-              material.transparent = true
-              material.alphaTest = 0.001
-            }
-            
-            // 优化贴图设置
-            if (material.map) {
-              material.map.generateMipmaps = true
-              material.map.minFilter = THREE.LinearMipmapLinearFilter
-              material.map.magFilter = THREE.LinearFilter
-            }
-          })
-        }
-        
-        // 合并几何体（如果可能）
-        if (child.geometry) {
-          child.geometry.computeBoundingBox()
-          child.geometry.computeBoundingSphere()
-        }
-      }
-    })
-    
-    return optimizedModel
-  }
-
-  /**
-   * 创建LOD（多层次细节）版本
-   */
-  createLODModel(model) {
-    const lod = new THREE.LOD()
-    
-    // 原始高精度模型
-    const highDetail = model.clone()
-    lod.addLevel(highDetail, 0)
-    
-    // 中等精度模型（减少面数）
-    const mediumDetail = model.clone()
-    mediumDetail.traverse((child) => {
-      if (child.isMesh && child.geometry) {
-        // 这里可以添加几何体简化逻辑
-        child.geometry.computeVertexNormals()
-      }
-    })
-    lod.addLevel(mediumDetail, 50)
-    
-    // 低精度模型（进一步减少面数）
-    const lowDetail = model.clone()
-    lowDetail.traverse((child) => {
-      if (child.isMesh && child.geometry) {
-        // 更激进的简化
-        child.geometry.computeVertexNormals()
-      }
-    })
-    lod.addLevel(lowDetail, 200)
-    
-    return lod
-  }
-
-  /**
-   * 缓存清理
-   */
-  cleanupCache() {
-    if (this.currentCacheSize <= this.maxCacheSize) {
-      return
-    }
-
-    // 按最后使用时间排序，删除最旧的模型
-    const entries = Array.from(this.cache.entries())
-    entries.sort((a, b) => a[1].lastUsed - b[1].lastUsed)
-    
-    while (this.currentCacheSize > this.maxCacheSize * 0.8 && entries.length > 0) {
-      const [key, data] = entries.shift()
-      this.currentCacheSize -= data.size
-      
-      // 释放模型资源
-      this.disposeModel(data.model)
-      this.cache.delete(key)
-      
-      console.log(`[ModelCache] 清理缓存: ${key}`)
-    }
-  }
-
-  /**
-   * 释放模型资源
-   */
-  disposeModel(model) {
-    model.traverse((child) => {
-      if (child.isMesh) {
-        if (child.geometry) {
-          child.geometry.dispose()
-        }
-        if (child.material) {
-          const materials = Array.isArray(child.material) ? child.material : [child.material]
-          materials.forEach(material => {
-            material.dispose()
-            // 释放贴图
-            Object.values(material).forEach(value => {
-              if (value && value.isTexture) {
-                value.dispose()
-              }
-            })
-          })
-        }
-      }
-    })
   }
 
   /**
    * 加载模型
+   * @param {string} path 模型路径
+   * @param {Object} options 加载选项
+   * @returns {Promise<THREE.Group>} 加载的模型
    */
-  async loadModel(url, options = {}) {
+  async loadModel(path, options = {}) {
     const {
       enableLOD = true,
       enableOptimization = true,
@@ -207,141 +33,253 @@ class ModelCacheManager {
     } = options
 
     // 检查缓存
-    if (enableCaching && this.cache.has(url)) {
-      const cached = this.cache.get(url)
-      cached.lastUsed = Date.now()
-      console.log(`[ModelCache] 从缓存加载模型: ${url}`)
-      return cached.model.clone()
+    if (enableCaching && this.cache.has(path)) {
+      this.stats.cacheHits++
+      console.log(`从缓存加载模型: ${path}`)
+      return this.cache.get(path).clone()
     }
 
     // 检查是否正在加载
-    if (this.loadingPromises.has(url)) {
-      console.log(`[ModelCache] 等待模型加载完成: ${url}`)
-      return this.loadingPromises.get(url)
+    if (this.loadingPromises.has(path)) {
+      console.log(`等待模型加载完成: ${path}`)
+      return await this.loadingPromises.get(path)
     }
 
-    // 创建加载Promise
-    const loadingPromise = new Promise((resolve, reject) => {
-      console.log(`[ModelCache] 开始加载模型: ${url}`)
-      
-      this.loaders.fbx.load(
-        url,
-        (fbx) => {
-          try {
-            let model = fbx
-            
-            // 优化模型
-            if (enableOptimization) {
-              model = this.optimizeModel(model)
-            }
-            
-            // 创建LOD版本
-            if (enableLOD) {
-              model = this.createLODModel(model)
-            }
-            
-            // 缓存模型
-            if (enableCaching) {
-              const size = this.estimateModelSize(model)
-              this.cache.set(url, {
-                model: model.clone(),
-                size,
-                lastUsed: Date.now(),
-                loadTime: Date.now()
-              })
-              this.currentCacheSize += size
-              
-              // 清理缓存
-              this.cleanupCache()
-              
-              console.log(`[ModelCache] 模型已缓存: ${url}, 大小: ${(size / 1024 / 1024).toFixed(2)}MB`)
-            }
-            
-            // 清理loading Promise
-            this.loadingPromises.delete(url)
-            
-            resolve(model.clone())
-          } catch (error) {
-            this.loadingPromises.delete(url)
-            reject(error)
-          }
-        },
-        (progress) => {
-          if (onProgress) {
-            const percentage = (progress.loaded / progress.total) * 100
-            onProgress(percentage, progress)
-          }
-        },
-        (error) => {
-          console.error(`[ModelCache] 模型加载失败: ${url}`, error)
-          this.loadingPromises.delete(url)
-          reject(error)
-        }
-      )
-    })
+    // 开始加载
+    this.stats.cacheMisses++
+    const loadingPromise = this._loadModelFromFile(path, options)
+    this.loadingPromises.set(path, loadingPromise)
 
-    this.loadingPromises.set(url, loadingPromise)
-    return loadingPromise
+    try {
+      const model = await loadingPromise
+      
+      // 应用优化
+      if (enableOptimization) {
+        this._optimizeModel(model)
+      }
+
+      // 缓存模型
+      if (enableCaching) {
+        this.cache.set(path, model.clone())
+        this.stats.totalCached++
+      }
+
+      this.stats.totalLoaded++
+      this.loadingPromises.delete(path)
+      
+      return model
+
+    } catch (error) {
+      this.loadingPromises.delete(path)
+      throw error
+    }
   }
 
   /**
    * 预加载模型
+   * @param {string} path 模型路径
+   * @param {Object} options 加载选项
+   * @returns {Promise<boolean>} 预加载是否成功
    */
-  async preloadModel(url, options = {}) {
+  async preloadModel(path, options = {}) {
     try {
-      await this.loadModel(url, options)
-      console.log(`[ModelCache] 预加载完成: ${url}`)
+      await this.loadModel(path, options)
+      console.log(`模型预加载成功: ${path}`)
+      return true
     } catch (error) {
-      console.error(`[ModelCache] 预加载失败: ${url}`, error)
+      console.error(`模型预加载失败: ${path}`, error)
+      return false
     }
   }
 
   /**
-   * 批量预加载
+   * 从文件加载模型
+   * @private
    */
-  async preloadModels(urls, options = {}) {
-    const promises = urls.map(url => this.preloadModel(url, options))
-    return Promise.allSettled(promises)
+  async _loadModelFromFile(path, options) {
+    const { onProgress } = options
+
+    return new Promise((resolve, reject) => {
+      this.loader.load(
+        path,
+        (gltf) => {
+          console.log(`GLB模型加载成功: ${path}`)
+          
+          // 获取场景或第一个子对象
+          const model = gltf.scene || gltf.scenes[0]
+          
+          // 设置动画
+          if (gltf.animations && gltf.animations.length > 0) {
+            model.animations = gltf.animations
+          }
+
+          // 设置阴影
+          model.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true
+              child.receiveShadow = true
+            }
+          })
+
+          resolve(model)
+        },
+        (progress) => {
+          if (onProgress) {
+            const percentage = progress.total > 0 
+              ? (progress.loaded / progress.total) * 100 
+              : 0
+            onProgress(percentage, progress)
+          }
+        },
+        (error) => {
+          console.error(`GLB模型加载失败: ${path}`, error)
+          reject(error)
+        }
+      )
+    })
+  }
+
+  /**
+   * 优化模型
+   * @private
+   */
+  _optimizeModel(model) {
+    model.traverse((child) => {
+      if (child.isMesh) {
+        // 优化几何体
+        if (child.geometry) {
+          child.geometry.computeBoundingSphere()
+          child.geometry.computeBoundingBox()
+        }
+
+        // 优化材质
+        if (child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material]
+          materials.forEach(material => {
+            // 启用材质缓存
+            material.needsUpdate = false
+            
+            // 设置合适的渲染参数
+            if (material.map) {
+              material.map.generateMipmaps = false
+              material.map.minFilter = THREE.LinearFilter
+            }
+          })
+        }
+      }
+    })
   }
 
   /**
    * 获取缓存信息
+   * @returns {Object} 缓存统计信息
    */
   getCacheInfo() {
     return {
-      cacheSize: this.currentCacheSize,
-      maxCacheSize: this.maxCacheSize,
       cachedModels: this.cache.size,
-      cacheUsage: (this.currentCacheSize / this.maxCacheSize) * 100
+      loadingModels: this.loadingPromises.size,
+      stats: { ...this.stats },
+      memoryUsage: this._calculateMemoryUsage()
     }
   }
 
   /**
-   * 清空所有缓存
+   * 清理缓存
+   * @param {string} path 可选，指定要清理的模型路径
    */
-  clearCache() {
-    this.cache.forEach((data) => {
-      this.disposeModel(data.model)
-    })
-    this.cache.clear()
-    this.currentCacheSize = 0
-    console.log('[ModelCache] 缓存已清空')
+  clearCache(path = null) {
+    if (path) {
+      if (this.cache.has(path)) {
+        const model = this.cache.get(path)
+        this._disposeModel(model)
+        this.cache.delete(path)
+        console.log(`清理模型缓存: ${path}`)
+      }
+    } else {
+      // 清理所有缓存
+      this.cache.forEach((model, path) => {
+        this._disposeModel(model)
+      })
+      this.cache.clear()
+      console.log('清理所有模型缓存')
+    }
   }
 
   /**
-   * 销毁管理器
+   * 释放模型资源
+   * @private
    */
-  dispose() {
+  _disposeModel(model) {
+    model.traverse((child) => {
+      if (child.isMesh) {
+        if (child.geometry) {
+          child.geometry.dispose()
+        }
+        if (child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material]
+          materials.forEach(material => {
+            if (material.map) material.map.dispose()
+            if (material.normalMap) material.normalMap.dispose()
+            if (material.roughnessMap) material.roughnessMap.dispose()
+            if (material.metalnessMap) material.metalnessMap.dispose()
+            material.dispose()
+          })
+        }
+      }
+    })
+  }
+
+  /**
+   * 计算内存使用量（估算）
+   * @private
+   */
+  _calculateMemoryUsage() {
+    let totalVertices = 0
+    let totalTextures = 0
+
+    this.cache.forEach((model) => {
+      model.traverse((child) => {
+        if (child.isMesh && child.geometry) {
+          const positionAttribute = child.geometry.attributes.position
+          if (positionAttribute) {
+            totalVertices += positionAttribute.count
+          }
+        }
+        if (child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material]
+          materials.forEach(material => {
+            if (material.map) totalTextures++
+            if (material.normalMap) totalTextures++
+            if (material.roughnessMap) totalTextures++
+            if (material.metalnessMap) totalTextures++
+          })
+        }
+      })
+    })
+
+    return {
+      estimatedVertices: totalVertices,
+      estimatedTextures: totalTextures,
+      estimatedMemoryMB: Math.round((totalVertices * 12 + totalTextures * 1024 * 1024) / 1024 / 1024 * 100) / 100
+    }
+  }
+
+  /**
+   * 销毁缓存管理器
+   */
+  destroy() {
     this.clearCache()
     this.loadingPromises.clear()
-    if (this.loaders.draco) {
-      this.loaders.draco.dispose()
+    this.stats = {
+      totalLoaded: 0,
+      totalCached: 0,
+      cacheHits: 0,
+      cacheMisses: 0
     }
   }
 }
 
-// 创建全局单例
-const modelCache = new ModelCacheManager()
+// 创建单例实例
+const modelCache = new ModelCache()
 
 export default modelCache
-

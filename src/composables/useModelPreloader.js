@@ -12,7 +12,7 @@ const preloadState = reactive({
 // 需要预加载的模型列表
 const MODELS_TO_PRELOAD = [
   {
-    path: '/model.fbx',
+    path: '/mox.glb',
     priority: 1, // 优先级，1为最高
     name: '主要3D模型'
   }

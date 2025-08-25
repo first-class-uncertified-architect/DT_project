@@ -86,7 +86,7 @@ let currentAnimationAction = null
 const performanceMonitor = ref(null)
 
 // 模型路径
-const MODEL_PATH = '/model.fbx'
+const MODEL_PATH = '/mox.glb'
 
 // 使用全局预加载器
 const preloader = useGlobalModelPreloader()
@@ -113,17 +113,17 @@ const initThreeJS = async () => {
   
   // 创建场景
   scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x0c1426)
-  scene.fog = new THREE.Fog(0x0c1426, 100, 1000) // 添加雾效
+  scene.background = new THREE.Color(0xffffff)
+  scene.fog = new THREE.Fog(0xffffff, 100, 1000) // 添加雾效
   
   // 创建相机
   camera = new THREE.PerspectiveCamera(
-    75,
+    45,
     container.value.clientWidth / container.value.clientHeight,
     0.1,
     2000
   )
-  camera.position.set(50, 50, 50) // 调整默认相机位置以适应模型
+  camera.position.set(10, 10, 10) // 调整默认相机位置以适应模型
   
   // 创建渲染器
   renderer = new THREE.WebGLRenderer({ 
@@ -145,8 +145,8 @@ const initThreeJS = async () => {
   controls.enableDamping = true
   controls.dampingFactor = 0.05
   controls.screenSpacePanning = false
-  controls.minDistance = 10
-  controls.maxDistance = 500
+  controls.minDistance = 5
+  controls.maxDistance = 200
   controls.maxPolarAngle = Math.PI * 0.9
   controls.autoRotate = false
   controls.autoRotateSpeed = 0.5
@@ -154,14 +154,14 @@ const initThreeJS = async () => {
   // 添加光源
   setupLighting()
   
-  // 创建地面
-  createGround()
+  // // 创建地面
+  // createGround()
   
   // 时钟
   clock = new THREE.Clock()
   
-  // 加载FBX模型
-  await loadFBXModel()
+  // 加载GLB模型
+  await loadGLBModel()
   
   // 开始动画
   animate()
@@ -170,38 +170,36 @@ const initThreeJS = async () => {
   window.addEventListener('resize', onWindowResize)
 }
 
-// 设置光照
+// 设置全局光照
 const setupLighting = () => {
-  // 环境光
-  const ambientLight = new THREE.AmbientLight(0x404040, 0.4)
+  // 强环境光 - 提供基础全局照明
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.5)
   scene.add(ambientLight)
   
-  // 主方向光
-  const mainLight = new THREE.DirectionalLight(0xffffff, 1.0)
-  mainLight.position.set(100, 100, 50)
-  mainLight.castShadow = true
-  mainLight.shadow.mapSize.width = 4096
-  mainLight.shadow.mapSize.height = 4096
-  mainLight.shadow.camera.near = 0.1
-  mainLight.shadow.camera.far = 500
-  mainLight.shadow.camera.left = -100
-  mainLight.shadow.camera.right = 100
-  mainLight.shadow.camera.top = 100
-  mainLight.shadow.camera.bottom = -100
-  scene.add(mainLight)
-  
-  // 补光
-  const fillLight = new THREE.DirectionalLight(0x4facfe, 0.3)
-  fillLight.position.set(-50, 50, -50)
-  scene.add(fillLight)
-  
-  // 半球光
-  const hemisphereLight = new THREE.HemisphereLight(0x87ceeb, 0x2f4f4f, 0.2)
+  // 半球光 - 模拟天空和地面的反射光
+  const hemisphereLight = new THREE.HemisphereLight(0x87ceeb, 0x404040, 0.6)
   scene.add(hemisphereLight)
+  
+  // 多方向点光源 - 提供均匀的全方位照明
+  const pointLight1 = new THREE.PointLight(0xffffff, 0.4, 200)
+  pointLight1.position.set(50, 50, 50)
+  scene.add(pointLight1)
+  
+  const pointLight2 = new THREE.PointLight(0xffffff, 0.4, 200)
+  pointLight2.position.set(-50, 50, -50)
+  scene.add(pointLight2)
+  
+  const pointLight3 = new THREE.PointLight(0xffffff, 0.4, 200)
+  pointLight3.position.set(50, -50, -50)
+  scene.add(pointLight3)
+  
+  const pointLight4 = new THREE.PointLight(0xffffff, 0.4, 200)
+  pointLight4.position.set(-50, -50, 50)
+  scene.add(pointLight4)
 }
 
-// 加载FBX模型
-const loadFBXModel = async () => {
+// 加载GLB模型
+const loadGLBModel = async () => {
   try {
     // 检查模型是否已预加载
     const isPreloaded = preloader.isModelPreloaded(MODEL_PATH)
@@ -215,7 +213,7 @@ const loadFBXModel = async () => {
       loadingProgress.value = 0
     }
     
-    const fbxModel = await modelCache.loadModel(MODEL_PATH, {
+    const glbModel = await modelCache.loadModel(MODEL_PATH, {
       enableLOD: true,
       enableOptimization: true,
       enableCaching: true,
@@ -228,25 +226,15 @@ const loadFBXModel = async () => {
     })
     
     // 设置模型
-    model.value = fbxModel
+    model.value = glbModel
     
-    // 调整模型大小和位置
-    const box = new THREE.Box3().setFromObject(fbxModel)
-    const center = box.getCenter(new THREE.Vector3())
-    const size = box.getSize(new THREE.Vector3())
-    
-    // 将模型居中
-    fbxModel.position.sub(center)
-    
-    // 根据模型大小调整缩放
-    const maxDimension = Math.max(size.x, size.y, size.z)
-    const scale = 20 / maxDimension // 适配到场景大小
-    fbxModel.scale.setScalar(scale)
+    // 保持模型原始大小和位置，只调整相机
+    const box = new THREE.Box3().setFromObject(glbModel)
     
     // 检查动画
-    if (fbxModel.animations && fbxModel.animations.length > 0) {
-      animations.value = fbxModel.animations
-      animationMixer = new THREE.AnimationMixer(fbxModel)
+    if (glbModel.animations && glbModel.animations.length > 0) {
+      animations.value = glbModel.animations
+      animationMixer = new THREE.AnimationMixer(glbModel)
       
       // 播放第一个动画
       if (animations.value.length > 0) {
@@ -256,13 +244,13 @@ const loadFBXModel = async () => {
       }
     }
     
-    scene.add(fbxModel)
+    scene.add(glbModel)
     
     // 更新相机位置
     const boundingSphere = box.getBoundingSphere(new THREE.Sphere())
-    const distance = boundingSphere.radius * 3
-    camera.position.setLength(distance)
-    controls.target.copy(boundingSphere.center)
+    const distance = boundingSphere.radius * 0.8
+    camera.position.set(distance, distance, distance)
+    controls.target.set(0, 0, 0)
     controls.update()
     
     loadingText.value = '模型加载完成'
@@ -270,10 +258,10 @@ const loadFBXModel = async () => {
       loading.value = false
     }, 500)
     
-    console.log('FBX模型加载成功', fbxModel)
+    console.log('GLB模型加载成功', glbModel)
     
   } catch (error) {
-    console.error('FBX模型加载失败:', error)
+    console.error('GLB模型加载失败:', error)
     loadingText.value = '模型加载失败，使用默认场景'
     
     // 回退到默认的box
@@ -319,10 +307,6 @@ const createGround = () => {
   ground.receiveShadow = true
   scene.add(ground)
   
-  // 添加网格
-  const gridHelper = new THREE.GridHelper(200, 50, 0x444444, 0x222222)
-  gridHelper.position.y = 0.01
-  scene.add(gridHelper)
 }
 
 // 控制方法
@@ -330,14 +314,14 @@ const resetCamera = () => {
   if (model.value) {
     const box = new THREE.Box3().setFromObject(model.value)
     const boundingSphere = box.getBoundingSphere(new THREE.Sphere())
-    const distance = boundingSphere.radius * 3
+    const distance = boundingSphere.radius * 0.2
     
     camera.position.set(distance, distance * 0.8, distance)
     camera.lookAt(boundingSphere.center)
     controls.target.copy(boundingSphere.center)
     controls.update()
   } else {
-    camera.position.set(50, 50, 50)
+    camera.position.set(10, 10, 10)
     camera.lookAt(0, 0, 0)
     controls.target.set(0, 0, 0)
     controls.update()
