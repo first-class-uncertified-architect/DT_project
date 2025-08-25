@@ -295,19 +295,6 @@ const createFallbackScene = () => {
   scene.add(wireframe)
 }
 
-const createGround = () => {
-  const groundGeometry = new THREE.PlaneGeometry(200, 200)
-  const groundMaterial = new THREE.MeshPhongMaterial({ 
-    color: 0x2c3e50,
-    transparent: true,
-    opacity: 0.5
-  })
-  const ground = new THREE.Mesh(groundGeometry, groundMaterial)
-  ground.rotation.x = -Math.PI / 2
-  ground.receiveShadow = true
-  scene.add(ground)
-  
-}
 
 // 控制方法
 const resetCamera = () => {
